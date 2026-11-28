@@ -1,206 +1,330 @@
-import numpy as np
+import tkinter as tk
+from tkinter import messagebox, ttk
+
+import joblib
 import pandas as pd
-import matplotlib.pyplot as plt
-from matplotlib.animation import FuncAnimation
-from matplotlib import animation
-import seaborn as sns
-from tqdm import tqdm  # For progress bar
-from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
-from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, roc_auc_score
-from sklearn.neighbors import KNeighborsClassifier
-from sklearn.svm import SVC
-from sklearn.linear_model import LogisticRegression
-from tensorflow.keras.models import Sequential
-from tensorflow.keras.layers import LSTM, SimpleRNN, Dense, Dropout, Conv1D, MaxPooling1D, Flatten
-import plotly.express as px  # For interactive plots
 
-# Dataset load
-df = pd.read_csv('C:/Users/kk/Desktop/Heart_Disease_Prediction/Heart_Disease_Prediction/heart2_data.csv')
+from config import FEATURES, MODEL_PATH
 
-# Data exploration
-print("Dataset Info:")
-df.info()
-print("\nDataset Description:")
-print(df.describe())
 
-# Visualizations
-sns.countplot(x='target', data=df, palette='RdBu_r')
-plt.title('Target Distribution')
-plt.show()
-
-# Heatmap of correlations
-plt.figure(figsize=(12, 10))
-sns.heatmap(df.corr(), annot=True, fmt='.2f', cmap='RdYlGn')
-plt.title('Correlation Heatmap')
-plt.show()
-
-# Preprocessing
-columns_to_scale = ['age', 'trestbps', 'chol', 'thalach', 'oldpeak']
-scaler = StandardScaler()
-df[columns_to_scale] = scaler.fit_transform(df[columns_to_scale])
-
-# Convert categorical columns to dummy variables
-dataset = pd.get_dummies(df, columns=['sex', 'cp', 'fbs', 'restecg', 'exang', 'slope', 'ca', 'thal'])
-
-# Features and target
-X = dataset.drop(['target'], axis=1)
-y = dataset['target']
-
-# Reshape data for LSTM (RNN-LSTM needs 3D input: samples, timesteps, features)
-X_lstm = X.values.astype('float32').reshape(X.shape[0], 1, X.shape[1])
-
-# Reshape data for CNN (CNN expects 3D input: samples, timesteps, features)
-X_cnn = X.values.astype('float32').reshape(X.shape[0], X.shape[1], 1)
-
-# Split data for optimization (validation set)
-X_train, X_val, y_train, y_val = train_test_split(X, y, test_size=0.2, random_state=42)
-
-# Define Combined RNN-LSTM model with enhancements
-models = {
-    "KNN": KNeighborsClassifier(n_neighbors=12),
-    "SVM": SVC(probability=True, kernel='rbf', random_state=42),
-    "Logistic Regression": LogisticRegression(random_state=42, max_iter=1000),
-    "CNN": Sequential([
-        Conv1D(32, 3, activation='relu', input_shape=(X_cnn.shape[1], 1)),  # Reduced number of filters
-        MaxPooling1D(pool_size=2),
-        Conv1D(64, 3, activation='relu'),  # Reduced number of filters
-        MaxPooling1D(pool_size=2),
-        Flatten(),
-        Dense(32, activation='relu'),  # Reduced number of neurons
-        Dropout(0.5),  # Increased dropout rate to reduce overfitting
-        Dense(1, activation='sigmoid')
-    ]),
-    "Hybrid RNN-LSTM": Sequential([
-        # First RNN layer (with more units)
-        SimpleRNN(128, input_shape=(X_lstm.shape[1], X_lstm.shape[2]), activation='tanh', return_sequences=True),
-        
-        # Adding a Bidirectional layer to capture sequences in both directions
-        LSTM(128, activation='tanh', return_sequences=True),
-        
-        # Adding a second LSTM layer with more units
-        LSTM(64, activation='tanh', return_sequences=False),
-        
-        # Adding Dropout layers to reduce overfitting
-        Dropout(0.4),
-        
-        # Final dense layer for binary classification
-        Dense(1, activation='sigmoid')
-    ])
+FIELD_OPTIONS = {
+    "sex": [
+        ("0 - Female", 0),
+        ("1 - Male", 1),
+    ],
+    "cp": [
+        ("0 - Typical angina", 0),
+        ("1 - Atypical angina", 1),
+        ("2 - Non-anginal pain", 2),
+        ("3 - Asymptomatic", 3),
+    ],
+    "fbs": [
+        ("0 - No", 0),
+        ("1 - Yes", 1),
+    ],
+    "restecg": [
+        ("0 - Normal", 0),
+        ("1 - ST-T abnormality", 1),
+        ("2 - Left ventricular hypertrophy", 2),
+    ],
+    "exang": [
+        ("0 - No", 0),
+        ("1 - Yes", 1),
+    ],
+    "slope": [
+        ("0 - Upsloping", 0),
+        ("1 - Flat", 1),
+        ("2 - Downsloping", 2),
+    ],
+    "ca": [
+        ("0 vessels", 0),
+        ("1 vessel", 1),
+        ("2 vessels", 2),
+        ("3 vessels", 3),
+    ],
+    "thal": [
+        ("1 - Fixed defect", 1),
+        ("2 - Normal", 2),
+        ("3 - Reversible defect", 3),
+    ],
 }
 
-# Define a function to compute common metrics
-def evaluate_model(y_true, y_pred):
-    accuracy = accuracy_score(y_true, y_pred) * 100
-    precision = precision_score(y_true, y_pred) * 100
-    recall = recall_score(y_true, y_pred) * 100
-    f1 = f1_score(y_true, y_pred) * 100
-    auc = roc_auc_score(y_true, y_pred) * 100
-    return accuracy, precision, recall, f1, auc
+FIELD_LABELS = {
+    "age": "Age (years)",
+    "sex": "Sex",
+    "cp": "Chest pain type",
+    "trestbps": "Resting blood pressure (mm Hg)",
+    "chol": "Serum cholesterol (mg/dl)",
+    "fbs": "Fasting blood sugar > 120 mg/dl",
+    "restecg": "Resting ECG result",
+    "thalach": "Maximum heart rate",
+    "exang": "Exercise-induced angina",
+    "oldpeak": "ST depression (oldpeak)",
+    "slope": "Peak exercise ST slope",
+    "ca": "Major vessels colored",
+    "thal": "Thalassemia",
+}
 
-# Train and evaluate models
-results = []
+FIELD_HINTS = {
+    "age": "29–77",
+    "trestbps": "94–200",
+    "chol": "126–564",
+    "thalach": "71–202",
+    "oldpeak": "0.0–6.2",
+}
 
-for model_name, model in models.items():
-    if model_name in ["CNN", "Hybrid RNN-LSTM"]:
-        model.compile(optimizer='adam', loss='binary_crossentropy', metrics=['accuracy'])
-        for _ in tqdm(range(50), desc=f"Training {model_name}", ncols=100):
-            # Ensure CNN or Hybrid RNN-LSTM model gets the reshaped data
-            model.fit(X_cnn if model_name == "CNN" else X_lstm, y, epochs=1, batch_size=32, verbose=0)
-        
-        # Ensure CNN or Hybrid RNN-LSTM model gets the reshaped data for predictions
-        predictions = (model.predict(X_cnn if model_name == "CNN" else X_lstm) > 0.5).astype(int).flatten()
-    else:
-        model.fit(X, y)
-        predictions = model.predict(X)
-    
-    # Evaluate model metrics
-    metrics = evaluate_model(y, predictions)
-    results.append((model_name, metrics))
 
-# Create a summary table with all models' metrics
-summary = pd.DataFrame(results, columns=['Model', 'Metrics'])
-summary[['Accuracy (%)', 'Precision (%)', 'Recall (%)', 'F1-Score (%)', 'ROC-AUC (%)']] = pd.DataFrame(summary['Metrics'].to_list(), index=summary.index)
+class HeartDiseaseApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Heart Disease Risk Predictor")
+        self.root.geometry("760x760")
+        self.root.minsize(680, 620)
 
-# Display the Model Comparison Summary
-print("\n--- Model Comparison Summary ---")
-print(summary)
+        self.artifact = self.load_artifact()
+        self.model_vars = {}
 
-# Interactive Plot with Plotly (Vertical Bar Plot)
-fig = px.bar(summary, x='Model', y='Accuracy (%)', title="Model Accuracy Comparison for Heart Disease Prediction", 
-             color='Accuracy (%)', color_continuous_scale='Viridis', labels={'Accuracy (%)': 'Accuracy (%)', 'Model': 'Model'}, orientation='v')
-fig.show()
+        self.configure_styles()
+        self.build_ui()
 
-# --- Animated Neural Network Visualization ---
+    def configure_styles(self):
+        style = ttk.Style()
+        if "clam" in style.theme_names():
+            style.theme_use("clam")
+        style.configure("Title.TLabel", font=("Segoe UI", 20, "bold"))
+        style.configure("Section.TLabelframe.Label", font=("Segoe UI", 11, "bold"))
+        style.configure("Result.TLabel", font=("Segoe UI", 12))
+        style.configure("Predict.TButton", font=("Segoe UI", 11, "bold"), padding=8)
 
-# Define the network architecture
-layers = [3, 5, 4, 1]  # Example: Input layer, two hidden layers, output layer
+    def load_artifact(self):
+        if not MODEL_PATH.exists():
+            messagebox.showwarning(
+                "Model not found",
+                "No trained model was found.\n"
+                "Run: python training.py",
+            )
+            return None
+        try:
+            return joblib.load(MODEL_PATH)
+        except Exception as exc:
+            messagebox.showerror("Could not load model", str(exc))
+            return None
 
-# Generate coordinates for the network
-def generate_coordinates(layers):
-    x = []
-    y = []
-    for i, layer_size in enumerate(layers):
-        x.extend([i] * layer_size)
-        y.extend(range(-layer_size // 2, layer_size // 2))
-    return np.array(x), np.array(y)
+    def build_ui(self):
+        container = ttk.Frame(self.root, padding=18)
+        container.pack(fill=tk.BOTH, expand=True)
 
-x_coords, y_coords = generate_coordinates(layers)
+        ttk.Label(
+            container,
+            text="Heart Disease Risk Predictor",
+            style="Title.TLabel",
+        ).pack(anchor=tk.W, pady=(0, 4))
+        ttk.Label(
+            container,
+            text="Enter patient measurements and select a trained model.",
+            foreground="#555555",
+        ).pack(anchor=tk.W, pady=(0, 12))
 
-# Generate edges (connections between layers)
-def generate_edges(layers):
-    edges = []
-    for i in range(len(layers) - 1):
-        for j in range(layers[i]):
-            for k in range(layers[i + 1]):
-                edges.append(((i, j), (i + 1, k)))
-    return edges
+        form = ttk.LabelFrame(container, text="Patient information", style="Section.TLabelframe")
+        form.pack(fill=tk.BOTH, expand=True)
 
-edges = generate_edges(layers)
+        canvas = tk.Canvas(form, borderwidth=0, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(form, orient=tk.VERTICAL, command=canvas.yview)
+        scroll_frame = ttk.Frame(canvas, padding=12)
+        scroll_frame.bind(
+            "<Configure>",
+            lambda event: canvas.configure(scrollregion=canvas.bbox("all")),
+        )
+        canvas.create_window((0, 0), window=scroll_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
-# Set up the plot
-fig, ax = plt.subplots(figsize=(8, 6))
-ax.set_xlim(-1, len(layers))
-ax.set_ylim(-max(layers) // 2 - 1, max(layers) // 2 + 1)
-ax.axis('off')
+        for index, feature in enumerate(FEATURES):
+            row = index // 2
+            column = (index % 2) * 2
+            ttk.Label(scroll_frame, text=FIELD_LABELS[feature]).grid(
+                row=row, column=column, sticky=tk.W, padx=(0, 8), pady=7
+            )
+            hint = FIELD_HINTS.get(feature)
+            if feature in FIELD_OPTIONS:
+                options = FIELD_OPTIONS[feature]
+                display_values = [label for label, _ in options]
+                var = tk.StringVar(scroll_frame)
+                widget = ttk.Combobox(
+                    scroll_frame,
+                    textvariable=var,
+                    values=display_values,
+                    state="readonly",
+                    width=28,
+                )
+                widget.current(0)
+                var._options = {label: value for label, value in options}
+            else:
+                var = tk.StringVar(scroll_frame)
+                widget = ttk.Entry(scroll_frame, textvariable=var, width=30)
+                if hint:
+                    ttk.Label(scroll_frame, text=f"Range: {hint}", foreground="#777777").grid(
+                        row=row, column=column + 1, sticky=tk.W
+                    )
+            widget.grid(row=row, column=column + 1, sticky=tk.W, pady=7)
+            self.model_vars[feature] = var
 
-# Initialize nodes and edges
-nodes, = ax.plot([], [], 'bo', markersize=10, label="Neurons")  # Nodes
-lines = []
-for edge in edges:
-    lines.append(ax.plot([], [], 'k-', lw=1, alpha=0.5)[0])
+        controls = ttk.Frame(container, padding=(0, 12, 0, 0))
+        controls.pack(fill=tk.X)
 
-# Update function for animation
-def update(frame):
-    total_nodes = 0
-    for i, layer_size in enumerate(layers):
-        if frame >= i:
-            total_nodes += layer_size
+        ttk.Label(controls, text="Model").grid(row=0, column=0, padx=(0, 8))
+        model_names = []
+        if self.artifact:
+            model_names = list(self.artifact["models"].keys())
+        self.model_choice = tk.StringVar(value=self.artifact["best_model_name"] if self.artifact else "")
+        model_box = ttk.Combobox(
+            controls,
+            textvariable=self.model_choice,
+            values=model_names,
+            state="readonly",
+            width=24,
+        )
+        model_box.grid(row=0, column=1)
 
-    # Update nodes
-    nodes.set_data(x_coords[:total_nodes], y_coords[:total_nodes])
+        predict_button = ttk.Button(
+            controls,
+            text="Predict Risk",
+            command=self.predict,
+            style="Predict.TButton",
+        )
+        predict_button.grid(row=0, column=2, padx=12)
 
-    # Update edges
-    edge_start = 0
-    for i, layer_size in enumerate(layers[:-1]):
-        if frame > i:
-            next_layer_size = layers[i + 1]
-            for j in range(layer_size):
-                for k in range(next_layer_size):
-                    edge_idx = edge_start + j * next_layer_size + k
-                    x_start = x_coords[sum(layers[:i]) + j]
-                    y_start = y_coords[sum(layers[:i]) + j]
-                    x_end = x_coords[sum(layers[:i + 1]) + k]
-                    y_end = y_coords[sum(layers[:i + 1]) + k]
-                    lines[edge_idx].set_data([x_start, x_end], [y_start, y_end])
-            edge_start += layer_size * next_layer_size
+        ttk.Button(controls, text="Clear", command=self.clear).grid(row=0, column=3)
 
-    return nodes, *lines
+        self.result_var = tk.StringVar(
+            value="Train a model or load an existing model to begin.",
+        )
+        result = ttk.Label(
+            container,
+            textvariable=self.result_var,
+            style="Result.TLabel",
+            anchor=tk.CENTER,
+            justify=tk.CENTER,
+            foreground="#333333",
+            wraplength=700,
+        )
+        result.pack(fill=tk.X, pady=(12, 4))
 
-# Create the animation
-anim = FuncAnimation(fig, update, frames=len(layers) + 1, blit=True, repeat=False)
+        ttk.Label(
+            container,
+            text="Research/educational use only. This tool does not diagnose heart disease.",
+            foreground="#9a3a3a",
+            font=("Segoe UI", 9),
+            anchor=tk.CENTER,
+        ).pack(fill=tk.X, pady=(4, 0))
 
-# Display the animation
-plt.legend()
-plt.title("Building a Neural Network")
-plt.show()
+        root_menu = tk.Menu(self.root)
+        help_menu = tk.Menu(root_menu, tearoff=0)
+        help_menu.add_command(label="Encoding guide", command=self.show_encoding_guide)
+        help_menu.add_command(label="About", command=self.show_about)
+        root_menu.add_cascade(label="Help", menu=help_menu)
+        self.root.config(menu=root_menu)
+
+    def clear(self):
+        for feature, var in self.model_vars.items():
+            if feature in FIELD_OPTIONS:
+                var.set(var._options and next(iter(var._options)))
+            else:
+                var.set("")
+        self.result_var.set("Fields cleared.")
+
+    def get_input_row(self):
+        row = {}
+        from config import INPUT_RANGES
+
+        for feature in FEATURES:
+            var = self.model_vars[feature]
+            raw = var.get().strip()
+            if not raw:
+                raise ValueError(f"{FIELD_LABELS[feature]} is required.")
+
+            if feature in FIELD_OPTIONS:
+                if not hasattr(var, "_options") or raw not in var._options:
+                    raise ValueError(f"Choose a valid value for {FIELD_LABELS[feature]}.")
+                value = var._options[raw]
+            else:
+                try:
+                    value = float(raw) if feature == "oldpeak" else int(raw)
+                except ValueError:
+                    raise ValueError(f"{FIELD_LABELS[feature]} must be numeric.")
+
+            low, high = INPUT_RANGES[feature]
+            if value < low or value > high:
+                raise ValueError(
+                    f"{FIELD_LABELS[feature]} must be from {low} to {high}."
+                )
+            row[feature] = value
+        return pd.DataFrame([row], columns=FEATURES)
+
+    def predict(self):
+        if not self.artifact:
+            messagebox.showerror(
+                "Model unavailable",
+                "Train the models first with: python training.py",
+            )
+            return
+        try:
+            row = self.get_input_row()
+            model_name = self.model_choice.get()
+            model = self.artifact["models"][model_name]
+            probability = float(model.predict_proba(row)[0, 1])
+            label = "Heart disease" if probability >= 0.5 else "No heart disease"
+
+            if probability >= 0.8:
+                confidence = "high"
+            elif probability >= 0.6:
+                confidence = "moderate"
+            else:
+                confidence = "low"
+
+            self.result_var.set(
+                f"{label}\n"
+                f"Predicted risk: {probability:.1%}  •  Model confidence: {confidence}  •  "
+                f"Model: {model_name}"
+            )
+        except (KeyError, ValueError) as exc:
+            messagebox.showerror("Invalid input", str(exc))
+
+    def show_encoding_guide(self):
+        messagebox.showinfo(
+            "Dataset encoding guide",
+            "This application uses the repository dataset encoding:\n\n"
+            "CP: 0 typical, 1 atypical, 2 non-anginal, 3 asymptomatic\n"
+            "Slope: 0 upsloping, 1 flat, 2 downsloping\n"
+            "Thal: 1 fixed defect, 2 normal, 3 reversible defect\n"
+            "ca: 0–3 visible major vessels\n\n"
+            "The supplied PDF uses alternate numbering. It is not mixed with "
+            "dataset values.",
+        )
+
+    def show_about(self):
+        comparison = ""
+        if self.artifact:
+            comparison = "\n\nHeld-out model performance:\n"
+            for name, values in self.artifact["comparison"].items():
+                comparison += (
+                    f"{name}: AUC {values['test_metrics']['roc_auc']:.3f}, "
+                    f"accuracy {values['test_metrics']['accuracy']:.3f}\n"
+                )
+        messagebox.showinfo(
+            "About",
+            "KNN and Random Forest heart disease predictor.\n"
+            "The model uses 13 clinical features and stratified evaluation."
+            + comparison,
+        )
+
+
+def main():
+    root = tk.Tk()
+    HeartDiseaseApp(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
